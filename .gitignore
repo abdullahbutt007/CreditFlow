@@ -7,6 +7,7 @@ __pycache__/
 # Generated data (never commit data)
 data/raw/*
 data/processed/*
+data/rejected/
 
 # Secrets
 .env
