@@ -87,7 +87,7 @@ def validate_transactions(df: pd.DataFrame, valid_accounts: set, report: dict):
     df = df.drop_duplicates()
     report["transactions"]["duplicates_removed"] = before - len(df)
 
-    df["transaction_ts"] = pd.to_datetime(df["transaction_ts"], errors="coerce")
+    df["transaction_ts"] = pd.to_datetime(df["transaction_ts"], format="%Y-%m-%d %H:%M:%S", errors="coerce")
     clean, rejected = split(df, {
         "missing_transaction_id": df["transaction_id"].isna(),
         "orphan_account_id": ~df["account_id"].isin(valid_accounts),
