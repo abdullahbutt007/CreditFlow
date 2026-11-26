@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Generated data (never commit data)
+data/raw/*
+data/processed/*
+
+# Secrets
+.env
+profiles.yml
+
+# dbt / Airflow output
+dbt_project/target/
+dbt_project/dbt_packages/
+dbt_project/logs/
+airflow/logs/
+
+# IDE / OS
+.idea/
+.DS_Store
+!data/raw/.gitkeep
+!data/processed/.gitkeep
