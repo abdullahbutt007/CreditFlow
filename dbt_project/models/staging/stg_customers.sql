@@ -11,4 +11,4 @@ select
     employment_status,
     annual_income,
     cast(signup_date as date)          as signup_date
-from {{ source('processed', 'customers') }}
+from ({{ latest_snapshot('processed', 'customers') }}) as latest

@@ -7,4 +7,4 @@ select
     apr                                as apr_percent,
     cast(opened_date as date)          as opened_date,
     lower(status)                      as account_status
-from {{ source('processed', 'accounts') }}
+from ({{ latest_snapshot('processed', 'accounts') }}) as latest

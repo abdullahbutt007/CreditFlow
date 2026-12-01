@@ -1,0 +1,115 @@
+"""
+CreditFlow daily pipeline.
+
+    generate_data -> validate_data -> quality_gate -> upload_to_s3 -> dbt_build
+
+Design notes (worth knowing for interview):
+  - Airflow only ORCHESTRATES. Every task runs the project's own scripts with
+    the project's own virtualenv (.venv), so Airflow's dependencies never
+    clash with pandas/dbt versions.
+  - Retries with exponential backoff handle TRANSIENT failures (network
+    blips, S3 timeouts). The quality gate raises AirflowFailException instead,
+    because bad data won't fix itself on retry - it fails fast and alerts.
+  - max_active_runs=1: two runs can't write the same files or lock the
+    DuckDB warehouse at the same time.
+  - Every step is idempotent (same-day files are overwritten, S3 uploads are
+    skipped if unchanged, dbt rebuilds from the latest snapshot), so a failed
+    run can simply be re-run.
+"""
+
+import json
+import logging
+import os
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from airflow.exceptions import AirflowFailException
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.sdk import dag, task
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+VENV = Path(os.environ.get("CREDITFLOW_VENV", PROJECT_ROOT / ".venv"))
+PYTHON = VENV / "bin" / "python"
+DBT = VENV / "bin" / "dbt"
+
+MAX_REJECT_RATE = 0.05   # fail the run if more than 5% of any dataset is rejected
+
+log = logging.getLogger(__name__)
+
+
+def notify_failure(context) -> None:
+    """Called when any task fails for good (after its retries).
+    In production this would post to Slack/Teams or page the on-call engineer."""
+    ti = context["task_instance"]
+    log.error("CreditFlow FAILED: task=%s run=%s try=%s", ti.task_id, ti.run_id, ti.try_number)
+
+
+default_args = {
+    "owner": "creditflow",
+    "retries": 2,
+    "retry_delay": timedelta(minutes=1),
+    "retry_exponential_backoff": True,          # 1 min, then 2 min, ...
+    "execution_timeout": timedelta(minutes=30),  # a hung task fails instead of running forever
+    "on_failure_callback": notify_failure,
+}
+
+
+@dag(
+    dag_id="creditflow_daily",
+    description="Generate, validate, land and model consumer credit data",
+    schedule="0 6 * * *",           # every day at 06:00
+    start_date=datetime(2026, 12, 1),
+    catchup=False,                  # don't back-fill every missed day on first start
+    max_active_runs=1,
+    default_args=default_args,
+    tags=["creditflow"],
+)
+def creditflow_daily():
+
+    generate = BashOperator(
+        task_id="generate_data",
+        bash_command=f"cd '{PROJECT_ROOT}' && '{PYTHON}' ingestion/generate_data.py",
+    )
+
+    validate = BashOperator(
+        task_id="validate_data",
+        bash_command=f"cd '{PROJECT_ROOT}' && '{PYTHON}' ingestion/validate_data.py",
+    )
+
+    @task(retries=0)
+    def quality_gate() -> dict:
+        """Read the validation report and stop the pipeline if too much data was rejected."""
+        reports = sorted((PROJECT_ROOT / "data" / "processed").glob("dq_report_*.json"))
+        if not reports:
+            raise AirflowFailException("No data quality report found - did validate_data run?")
+        report = json.loads(reports[-1].read_text())
+
+        rates = {}
+        for dataset, stats in report.items():
+            rate = stats["rows_rejected"] / max(stats["rows_in"], 1)
+            rates[dataset] = round(rate, 4)
+            log.info("%-12s reject rate %.2f%%", dataset, rate * 100)
+
+        breaches = {d: r for d, r in rates.items() if r > MAX_REJECT_RATE}
+        if breaches:
+            raise AirflowFailException(
+                f"Reject rate above {MAX_REJECT_RATE:.0%} for {breaches} - "
+                "upstream data problem, not loading to the warehouse."
+            )
+        return rates   # stored in XCom, visible in the Airflow UI
+
+    upload = BashOperator(
+        task_id="upload_to_s3",
+        # --dry-run-if-no-credentials: runs as a dry run until AWS keys are in .env
+        bash_command=f"cd '{PROJECT_ROOT}' && '{PYTHON}' ingestion/upload_to_s3.py --dry-run-if-no-credentials",
+    )
+
+    dbt_build = BashOperator(
+        task_id="dbt_build",
+        bash_command=f"cd '{PROJECT_ROOT}/dbt_project' && '{DBT}' build --profiles-dir .",
+    )
+
+    generate >> validate >> quality_gate() >> upload >> dbt_build
+
+
+creditflow_daily()

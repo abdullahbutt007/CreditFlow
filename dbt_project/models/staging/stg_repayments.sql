@@ -5,4 +5,4 @@ select
     cast(payment_date as date)         as payment_date,
     amount,
     payment_method
-from {{ source('processed', 'repayments') }}
+from ({{ latest_snapshot('processed', 'repayments') }}) as latest

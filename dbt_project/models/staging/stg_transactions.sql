@@ -9,4 +9,4 @@ select
     amount,
     currency,
     lower(status)                      as transaction_status
-from {{ source('processed', 'transactions') }}
+from ({{ latest_snapshot('processed', 'transactions') }}) as latest

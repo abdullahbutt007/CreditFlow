@@ -15,6 +15,7 @@ duplicates or re-uploads data.
 Usage:
     python ingestion/upload_to_s3.py --dry-run     # show the plan, no AWS calls
     python ingestion/upload_to_s3.py               # upload for real (needs .env)
+    python ingestion/upload_to_s3.py --dry-run-if-no-credentials   # what Airflow runs
 """
 
 import argparse
@@ -78,9 +79,17 @@ def already_uploaded(s3, bucket: str, key: str, md5: str) -> bool:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Upload CreditFlow data to S3.")
     parser.add_argument("--dry-run", action="store_true", help="List what would be uploaded; no AWS calls.")
+    parser.add_argument(
+        "--dry-run-if-no-credentials",
+        action="store_true",
+        help="Fall back to a dry run (with a warning) when no AWS keys are configured.",
+    )
     args = parser.parse_args()
 
     load_dotenv(PROJECT_ROOT / ".env")
+    if args.dry_run_if_no_credentials and not os.getenv("AWS_ACCESS_KEY_ID"):
+        logger.warning("No AWS credentials found in .env - running as DRY RUN. Nothing will be uploaded.")
+        args.dry_run = True
     bucket = os.getenv("S3_BUCKET", "creditflow-raw-abdullah")
     region = os.getenv("AWS_REGION", "eu-north-1")
 

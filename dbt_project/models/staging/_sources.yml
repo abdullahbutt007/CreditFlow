@@ -4,7 +4,10 @@ sources:
   - name: processed
     description: Validated Parquet files written by ingestion/validate_data.py
     meta:
-      external_location: "../data/processed/{name}/*.parquet"
+      # Every daily run writes a new full snapshot file (<name>_YYYYMMDD.parquet).
+      # filename=true exposes which file each row came from, so staging models
+      # can keep only the latest snapshot instead of stacking every day's copy.
+      external_location: "read_parquet('../data/processed/{name}/*.parquet', filename = true)"
     tables:
       - name: customers
       - name: accounts
