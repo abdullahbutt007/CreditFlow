@@ -11,7 +11,7 @@ data/rejected/
 
 # Secrets
 .env
-profiles.yml
+# dbt_project/profiles.yml IS committed: it holds no secrets (credentials come from env vars)
 
 # dbt / Airflow output
 dbt_project/target/
@@ -24,3 +24,7 @@ airflow/logs/
 .DS_Store
 !data/raw/.gitkeep
 !data/processed/.gitkeep
+# Local DuckDB warehouse file
+*.duckdb
+*.duckdb.wal
+dbt_project/.user.yml

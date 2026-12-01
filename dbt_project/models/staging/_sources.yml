@@ -1,0 +1,12 @@
+version: 2
+
+sources:
+  - name: processed
+    description: Validated Parquet files written by ingestion/validate_data.py
+    meta:
+      external_location: "../data/processed/{name}/*.parquet"
+    tables:
+      - name: customers
+      - name: accounts
+      - name: transactions
+      - name: repayments

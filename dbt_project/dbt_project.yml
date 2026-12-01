@@ -1,0 +1,21 @@
+name: creditflow
+version: "1.0.0"
+config-version: 2
+profile: creditflow
+
+model-paths: ["models"]
+test-paths: ["tests"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  creditflow:
+    staging:
+      +materialized: view      # cheap, always fresh: just renames and casts
+      +schema: staging
+    intermediate:
+      +materialized: view
+      +schema: intermediate
+    marts:
+      +materialized: table     # what reporting tools query: built once, read many times
+      +schema: marts

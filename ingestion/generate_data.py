@@ -106,52 +106,99 @@ def build_merchants(per_category: int = 30) -> dict[str, list[str]]:
     return {cat: [fake.company() for _ in range(per_category)] for cat in MERCHANT_CATEGORIES}
 
 
-def generate_transactions(accounts: pd.DataFrame) -> pd.DataFrame:
+REPAYMENT_HABITS = {     # habit: share of customers
+    "full": 55,           # clears the whole statement every month
+    "partial": 35,        # pays a chunk, carries the rest
+    "minimum": 10,        # pays the minimum (3% or GBP 25), balance builds up
+}
+
+
+def _month_windows(start: datetime, end: datetime):
+    """Yield (window_start, window_end) for each calendar month between start and end."""
+    cursor = start
+    while cursor < end:
+        next_month = (cursor.replace(day=1) + timedelta(days=32)).replace(day=1)
+        yield cursor, min(next_month, end)
+        cursor = next_month
+
+
+def _repayment_amount(habit: str, statement: float) -> float:
+    if habit == "full":
+        return statement
+    if habit == "partial":
+        return statement * random.uniform(0.4, 0.9)
+    return min(statement, max(25.0, statement * 0.03))
+
+
+def generate_activity(accounts: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Simulate each active account month by month, like a real card:
+      - monthly spend scales with the credit limit
+      - a purchase is DECLINED if it would push the balance over the limit
+      - after each month the customer repays according to their habit
+    Returns (transactions, repayments).
+    """
     merchants = build_merchants()
     start = datetime.combine(RUN_DATE - timedelta(days=HISTORY_DAYS), datetime.min.time())
-    rows, txn_no = [], 1
+    end = datetime.combine(RUN_DATE, datetime.min.time())
+    txns, reps = [], []
+
     for acc in accounts[accounts["status"] == "Active"].itertuples():
-        for _ in range(random.randint(15, 120)):
-            category = random.choice(list(MERCHANT_CATEGORIES))
-            low, high = MERCHANT_CATEGORIES[category]
-            rows.append({
-                "transaction_id": f"TXN{txn_no:09d}",
+        habit = random.choices(list(REPAYMENT_HABITS), weights=list(REPAYMENT_HABITS.values()))[0]
+        balance = 0.0
+
+        for win_start, win_end in _month_windows(start, end):
+            # 1. Spending: aim for 10-60% of the limit, in random-sized purchases
+            budget = acc.credit_limit * random.uniform(0.1, 0.6)
+            seconds = int((win_end - win_start).total_seconds())
+            purchases, planned = [], 0.0
+            while planned < budget:
+                category = random.choice(list(MERCHANT_CATEGORIES))
+                low, high = MERCHANT_CATEGORIES[category]
+                amount = round(random.uniform(low, high), 2)
+                ts = win_start + timedelta(seconds=random.randint(0, seconds - 1))
+                purchases.append((ts, category, amount))
+                planned += amount
+
+            # 2. Authorisation, in time order: decline anything over the limit
+            for ts, category, amount in sorted(purchases):
+                if balance + amount > acc.credit_limit or random.random() < 0.01:
+                    status = "Declined"   # over limit, or a random fraud/technical decline
+                else:
+                    status = "Approved"
+                    balance += amount
+                txns.append({
+                    "account_id": acc.account_id,
+                    "transaction_ts": ts,
+                    "merchant_name": random.choice(merchants[category]),
+                    "merchant_category": category,
+                    "amount": amount,
+                    "currency": "GBP",
+                    "status": status,
+                })
+
+            # 3. Repayment against this month's statement, paid 5-20 days after month end
+            pay_date = win_end.date() + timedelta(days=random.randint(5, 20))
+            if balance <= 0 or pay_date > RUN_DATE or random.random() < 0.05:   # 5% missed payments
+                continue
+            paid = round(_repayment_amount(habit, balance), 2)
+            if paid <= 0:          # tiny leftover balance rounds to 0.00 - nothing to pay
+                continue
+            balance -= paid
+            reps.append({
                 "account_id": acc.account_id,
-                "transaction_ts": start + timedelta(seconds=random.randint(0, HISTORY_DAYS * 86_400)),
-                "merchant_name": random.choice(merchants[category]),
-                "merchant_category": category,
-                "amount": round(random.uniform(low, high), 2),
-                "currency": "GBP",
-                "status": random.choices(["Approved", "Declined"], weights=[97, 3])[0],
+                "payment_date": pay_date,
+                "amount": paid,
+                "payment_method": random.choices(
+                    ["Direct Debit", "Bank Transfer", "Debit Card"], weights=[70, 20, 10]
+                )[0],
             })
-            txn_no += 1
-    return pd.DataFrame(rows)
 
-
-def generate_repayments(transactions: pd.DataFrame) -> pd.DataFrame:
-    """One repayment per account per month, sized against that month's spend."""
-    approved = transactions[transactions["status"] == "Approved"].copy()
-    approved["month"] = approved["transaction_ts"].dt.to_period("M")
-    monthly = approved.groupby(["account_id", "month"])["amount"].sum().reset_index()
-
-    rows, rep_no = [], 1
-    for row in monthly.itertuples():
-        if random.random() < 0.05:          # ~5% of months: customer misses a payment
-            continue
-        pay_date = row.month.end_time.date() + timedelta(days=random.randint(5, 20))
-        if pay_date > RUN_DATE:              # don't create payments that haven't happened yet
-            continue
-        rows.append({
-            "repayment_id": f"REP{rep_no:08d}",
-            "account_id": row.account_id,
-            "payment_date": pay_date,
-            "amount": round(max(25.0, row.amount * random.uniform(0.05, 1.0)), 2),
-            "payment_method": random.choices(
-                ["Direct Debit", "Bank Transfer", "Debit Card"], weights=[70, 20, 10]
-            )[0],
-        })
-        rep_no += 1
-    return pd.DataFrame(rows)
+    transactions = pd.DataFrame(txns).sort_values("transaction_ts").reset_index(drop=True)
+    transactions.insert(0, "transaction_id", [f"TXN{i:09d}" for i in range(1, len(transactions) + 1)])
+    repayments = pd.DataFrame(reps).sort_values("payment_date").reset_index(drop=True)
+    repayments.insert(0, "repayment_id", [f"REP{i:08d}" for i in range(1, len(repayments) + 1)])
+    return transactions, repayments
 
 
 # ---------------------------------------------------------------------------
@@ -197,8 +244,7 @@ def main() -> None:
     logger.info("Generating CreditFlow data for run date %s", RUN_DATE)
     customers = generate_customers(N_CUSTOMERS)
     accounts = generate_accounts(customers)
-    transactions = generate_transactions(accounts)
-    repayments = generate_repayments(transactions)
+    transactions, repayments = generate_activity(accounts)
 
     datasets = {
         "customers": customers,

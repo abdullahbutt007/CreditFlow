@@ -1,0 +1,10 @@
+# Connection settings. No secrets here: DuckDB is a local file.
+# When we move to Snowflake, credentials come from environment variables
+# via env_var(), so this file stays safe to commit.
+creditflow:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: creditflow.duckdb
+      threads: 4
