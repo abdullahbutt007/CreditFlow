@@ -2,12 +2,18 @@ version: 2
 
 sources:
   - name: processed
-    description: Validated Parquet files written by ingestion/validate_data.py
-    meta:
-      # Every daily run writes a new full snapshot file (<name>_YYYYMMDD.parquet).
-      # filename=true exposes which file each row came from, so staging models
-      # can keep only the latest snapshot instead of stacking every day's copy.
-      external_location: "read_parquet('../data/processed/{name}/*.parquet', filename = true)"
+    description: >
+      Validated data from ingestion/validate_data.py.
+      DuckDB (dev): read straight from the local Parquet files.
+      Snowflake: loaded from S3 into CREDITFLOW.RAW by COPY INTO.
+    database: "{{ 'CREDITFLOW' if target.type == 'snowflake' else target.database }}"
+    schema: "{{ 'RAW' if target.type == 'snowflake' else 'main' }}"
+    config:
+      meta:
+        # Every daily run writes a new full snapshot file (<name>_YYYYMMDD.parquet).
+        # filename=true exposes which file each row came from, so staging models
+        # can keep only the latest snapshot instead of stacking every day's copy.
+        external_location: "read_parquet('../data/processed/{name}/*.parquet', filename = true)"
     tables:
       - name: customers
       - name: accounts

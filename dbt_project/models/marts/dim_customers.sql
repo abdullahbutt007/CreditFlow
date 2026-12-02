@@ -3,7 +3,7 @@ with accounts as (
     select
         customer_id,
         count(*)                                                  as account_count,
-        count(*) filter (where account_status = 'active')         as active_account_count,
+        sum(case when account_status = 'active' then 1 else 0 end) as active_account_count,
         sum(credit_limit)                                         as total_credit_limit
     from {{ ref('stg_accounts') }}
     group by 1
@@ -16,7 +16,7 @@ select
     c.email,
     c.is_email_valid,
     c.date_of_birth,
-    date_diff('year', c.date_of_birth, current_date)   as age,
+    {{ dbt.datediff('c.date_of_birth', 'current_date', 'year') }} as age,
     c.city,
     c.postcode,
     c.employment_status,

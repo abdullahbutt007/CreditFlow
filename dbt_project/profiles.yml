@@ -1,10 +1,22 @@
-# Connection settings. No secrets here: DuckDB is a local file.
-# When we move to Snowflake, credentials come from environment variables
-# via env_var(), so this file stays safe to commit.
+# Connection settings. No secrets in this file: everything sensitive comes
+# from environment variables (see .env.example), so it is safe to commit.
+#   dbt build --profiles-dir .                     -> local DuckDB (dev)
+#   dbt build --profiles-dir . --target snowflake  -> Snowflake
 creditflow:
   target: dev
   outputs:
     dev:
       type: duckdb
       path: creditflow.duckdb
+      threads: 4
+
+    snowflake:
+      type: snowflake
+      account: "{{ env_var('SNOWFLAKE_ACCOUNT') }}"
+      user: "{{ env_var('SNOWFLAKE_USER') }}"
+      private_key_path: "{{ env_var('SNOWFLAKE_PRIVATE_KEY_PATH') }}"   # key-pair auth, no password
+      role: CREDITFLOW_TRANSFORMER
+      warehouse: CREDITFLOW_WH
+      database: CREDITFLOW
+      schema: ANALYTICS
       threads: 4
