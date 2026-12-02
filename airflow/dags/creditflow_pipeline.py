@@ -1,7 +1,8 @@
 """
 CreditFlow daily pipeline.
 
-    generate_data -> validate_data -> quality_gate -> upload_to_s3 -> dbt_build
+    generate_data -> validate_data -> quality_gate -> upload_to_s3
+                  -> load_to_snowflake -> dbt_build (Snowflake)
 
 Design notes (worth knowing for interview):
   - Airflow only ORCHESTRATES. Every task runs the project's own scripts with
@@ -31,6 +32,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 VENV = Path(os.environ.get("CREDITFLOW_VENV", PROJECT_ROOT / ".venv"))
 PYTHON = VENV / "bin" / "python"
 DBT = VENV / "bin" / "dbt"
+DBT_TARGET = os.environ.get("CREDITFLOW_DBT_TARGET", "snowflake")   # "dev" = local DuckDB
+
+# Load .env (AWS + Snowflake settings) into each task's shell, so secrets stay
+# in one git-ignored file instead of in Airflow config or this DAG.
+LOAD_ENV = f"set -a; [ -f '{PROJECT_ROOT}/.env' ] && . '{PROJECT_ROOT}/.env'; set +a; "
 
 MAX_REJECT_RATE = 0.05   # fail the run if more than 5% of any dataset is rejected
 
@@ -104,12 +110,20 @@ def creditflow_daily():
         bash_command=f"cd '{PROJECT_ROOT}' && '{PYTHON}' ingestion/upload_to_s3.py --dry-run-if-no-credentials",
     )
 
-    dbt_build = BashOperator(
-        task_id="dbt_build",
-        bash_command=f"cd '{PROJECT_ROOT}/dbt_project' && '{DBT}' build --profiles-dir .",
+    load_snowflake = BashOperator(
+        task_id="load_to_snowflake",
+        bash_command=f"cd '{PROJECT_ROOT}' && '{PYTHON}' ingestion/load_to_snowflake.py",
     )
 
-    generate >> validate >> quality_gate() >> upload >> dbt_build
+    dbt_build = BashOperator(
+        task_id="dbt_build",
+        bash_command=(
+            LOAD_ENV
+            + f"cd '{PROJECT_ROOT}/dbt_project' && '{DBT}' build --profiles-dir . --target {DBT_TARGET}"
+        ),
+    )
+
+    generate >> validate >> quality_gate() >> upload >> load_snowflake >> dbt_build
 
 
 creditflow_daily()
