@@ -6,6 +6,8 @@ An end-to-end ELT pipeline for a simulated consumer credit company. Each day it 
 
 All data is synthetic. No real customer information is used.
 
+**Live dashboard:** [creditflow-abdullah.streamlit.app](https://creditflow-abdullah.streamlit.app)
+
 ## Portfolio dashboard
 
 The pipeline's output is a public **portfolio statement**: a Streamlit dashboard that reads like a credit card statement for the whole loan book. It shows the balance brought forward, purchases, repayments and balance outstanding, then spend by day and category, how close cards are to their limits, and when the data arrived.
