@@ -42,6 +42,7 @@ CSS = f"""
   }}
   .stApp {{ background: {PAPER}; color: {INK}; }}
   #MainMenu, footer, [data-testid="stToolbar"], [data-testid="stDecoration"] {{ display: none; }}
+  [data-testid="stHeaderActionElements"], .stMarkdown a.anchor-link {{ display: none !important; }}
   .block-container {{ max-width: 1180px; padding-top: 2.2rem; padding-bottom: 3rem; }}
 
   .masthead {{ display: flex; justify-content: space-between; align-items: flex-end;
@@ -54,14 +55,13 @@ CSS = f"""
   .stMarkdown table.ledger {{ width: 100%; border-collapse: collapse; font-size: 1.05rem; border: none; margin: 0; }}
   .stMarkdown table.ledger tr {{ background: transparent; }}
   .stMarkdown table.ledger td {{ padding: .62rem 0; border: none; border-bottom: 1px solid {RULE}; background: transparent; }}
-  .ledger td.amt {{ text-align: right; font-weight: 600; white-space: nowrap; }}
-  .ledger td.note {{ color: {MUTED}; font-size: .9rem; padding-left: .75rem; }}
+  .ledger td.amt {{ text-align: right; font-weight: 600; white-space: nowrap; vertical-align: top; padding-left: 1rem; }}
+  .ledger .note {{ display: block; color: {MUTED}; font-size: .85rem; font-weight: 400; letter-spacing: 0; margin-top: .1rem; }}
   .ledger tr.declined td {{ color: {MUTED}; }}
   .ledger tr.declined td.amt {{ font-weight: 500; text-decoration: line-through; text-decoration-color: {RULE}; }}
   .ledger tr.total td {{ border-bottom: none; border-top: 2px solid {INK}; padding-top: .85rem;
                          font-size: 1.55rem; font-weight: 800; letter-spacing: -0.02em; }}
   .ledger tr.total td.label {{ font-size: 1.05rem; font-weight: 700; }}
-  .stMarkdown table.ledger tr.total td.note {{ font-size: .9rem; font-weight: 400; letter-spacing: 0; }}
   .stMarkdown table.ledger tr.total td {{ border-bottom: none; border-top: 2px solid {INK}; }}
 
   .fact {{ padding: .2rem 0 1.05rem 0; }}
@@ -86,7 +86,7 @@ CSS = f"""
   a, a:visited {{ color: {TEAL}; }}
   [data-testid="stExpander"] details {{ border-color: {RULE}; border-radius: 6px; }}
   @media (max-width: 640px) {{ .period {{ text-align: left; }} .masthead .wordmark {{ font-size: 2.1rem; }}
-                                 .stMarkdown table.ledger td.note {{ display: none; }} }}
+                               }}
 </style>
 """
 # Streamlit's markdown ends an HTML block at the first blank line, so strip them.
@@ -188,15 +188,15 @@ with left:
     st.markdown(
         f"""
 <table class="ledger">
-  <tr><td>Balance brought forward</td><td class="note">owed on {first:%-d %b}, when the feed started</td>
+  <tr><td>Balance brought forward<span class="note">owed on {first:%-d %b}, when the feed started</span></td>
       <td class="amt">{money(brought_forward)}</td></tr>
-  <tr><td>Purchases charged to cards</td><td class="note">{len(approved):,} transactions</td>
+  <tr><td>Purchases charged to cards<span class="note">{len(approved):,} transactions</span></td>
       <td class="amt">+ {money(purchases)}</td></tr>
-  <tr class="declined"><td>Purchases declined</td><td class="note">{len(declined):,} attempts, not charged</td>
+  <tr class="declined"><td>Purchases declined<span class="note">{len(declined):,} attempts, not charged</span></td>
       <td class="amt">{money(declined["amount"].sum())}</td></tr>
-  <tr><td>Repayments received</td><td class="note">{int((balances["repayment_amount"] > 0).sum()):,} payments</td>
+  <tr><td>Repayments received<span class="note">{int((balances["repayment_amount"] > 0).sum()):,} payments</span></td>
       <td class="amt">− {money(repaid)}</td></tr>
-  <tr class="total"><td class="label">Balance outstanding</td><td class="note">across {active_cards:,} active cards</td>
+  <tr class="total"><td class="label">Balance outstanding<span class="note">across {active_cards:,} active cards</span></td>
       <td class="amt">{money(outstanding)}</td></tr>
 </table>
 """,
@@ -229,7 +229,7 @@ fig = go.Figure(go.Scatter(
 fig.update_layout(**base_layout(260), hovermode="x unified")
 fig.update_yaxes(tickprefix="£", tickformat=",.0f", rangemode="tozero")
 fig.update_xaxes(tickformat="%-d %b", showspikes=True, spikecolor=RULE, spikethickness=1)
-st.plotly_chart(fig, use_container_width=True, config=CHART_CONFIG)
+st.plotly_chart(fig, width="stretch", config=CHART_CONFIG)
 
 # ---------------------------------------------------------------------------
 # Where it went / how close to the limit
@@ -247,7 +247,7 @@ with c1:
     fig.update_layout(**base_layout(300))
     fig.update_xaxes(visible=False, range=[0, cat.max() * 1.25 if len(cat) else 1])
     fig.update_yaxes(showgrid=False, tickfont=dict(color=INK))
-    st.plotly_chart(fig, use_container_width=True, config=CHART_CONFIG)
+    st.plotly_chart(fig, width="stretch", config=CHART_CONFIG)
 
 with c2:
     st.markdown('<h2 class="section">How close cards are to their limit</h2>', unsafe_allow_html=True)
@@ -263,7 +263,7 @@ with c2:
     fig.update_layout(**base_layout(300))
     fig.update_yaxes(visible=False, range=[0, bands.max() * 1.2 if bands.max() else 1])
     fig.update_xaxes(tickfont=dict(color=INK))
-    st.plotly_chart(fig, use_container_width=True, config=CHART_CONFIG)
+    st.plotly_chart(fig, width="stretch", config=CHART_CONFIG)
 
 # ---------------------------------------------------------------------------
 # When the data arrived
@@ -289,7 +289,7 @@ fig.update_layout(**base_layout(260))
 fig.update_layout(barmode="stack", bargap=0.25, showlegend=True,
                   legend=dict(orientation="h", y=1.12, x=0, font=dict(color=INK), bgcolor="rgba(0,0,0,0)"))
 fig.update_xaxes(tickformat="%-d %b")
-st.plotly_chart(fig, use_container_width=True, config=CHART_CONFIG)
+st.plotly_chart(fig, width="stretch", config=CHART_CONFIG)
 
 # ---------------------------------------------------------------------------
 # How it's built
@@ -316,12 +316,13 @@ bad data. Every step is idempotent, so any day can be re-run or backfilled witho
 
 with st.expander("View the numbers behind the charts"):
     t1, t2, t3 = st.tabs(["Spend by day", "Spend by category", "Utilisation bands"])
-    t1.dataframe(daily.rename(columns={"day": "Day", "amount": "Spend (£)"}).round(2),
-                 hide_index=True, use_container_width=True)
+    t1.dataframe(daily.assign(day=daily["day"].dt.date, amount=daily["amount"].round(2))
+                 .rename(columns={"day": "Day", "amount": "Spend (£)"}),
+                 hide_index=True, width="stretch")
     t2.dataframe(cat.sort_values(ascending=False).rename("Spend (£)").round(2).rename_axis("Category").reset_index(),
-                 hide_index=True, use_container_width=True)
+                 hide_index=True, width="stretch")
     t3.dataframe(bands.rename("Cards").rename_axis("Share of limit used").reset_index(),
-                 hide_index=True, use_container_width=True)
+                 hide_index=True, width="stretch")
 
 st.markdown(
     f'<div class="fineprint">All customers, cards and transactions are synthetic. No real personal data is used, '
