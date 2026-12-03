@@ -24,9 +24,9 @@ import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from airflow.exceptions import AirflowFailException
+from airflow.sdk.exceptions import AirflowFailException
 from airflow.providers.standard.operators.bash import BashOperator
-from airflow.sdk import dag, task
+from airflow.sdk import Param, dag, get_current_context, task
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 VENV = Path(os.environ.get("CREDITFLOW_VENV", PROJECT_ROOT / ".venv"))
@@ -69,26 +69,39 @@ default_args = {
     max_active_runs=1,
     default_args=default_args,
     tags=["creditflow"],
+    params={
+        # Shows up as a form field on "Trigger". Scheduled runs use the default.
+        # Turn it up (e.g. 0.10) to test that the quality gate stops bad data.
+        "dirty_rate": Param(
+            0.02, type="number", minimum=0, maximum=1,
+            description="Share of records the generator corrupts on purpose (chaos testing).",
+        ),
+    },
 )
 def creditflow_daily():
 
     generate = BashOperator(
         task_id="generate_data",
-        bash_command=f"cd '{PROJECT_ROOT}' && '{PYTHON}' ingestion/generate_data.py",
+        # {{ ds }} = the run's logical date, so backfills regenerate the right day
+        bash_command=(
+            f"cd '{PROJECT_ROOT}' && '{PYTHON}' ingestion/generate_data.py "
+            "--run-date {{ ds }} --dirty-rate {{ params.dirty_rate }}"
+        ),
     )
 
     validate = BashOperator(
         task_id="validate_data",
-        bash_command=f"cd '{PROJECT_ROOT}' && '{PYTHON}' ingestion/validate_data.py",
+        bash_command=f"cd '{PROJECT_ROOT}' && '{PYTHON}' ingestion/validate_data.py --run-date {{{{ ds }}}}",
     )
 
     @task(retries=0)
     def quality_gate() -> dict:
         """Read the validation report and stop the pipeline if too much data was rejected."""
-        reports = sorted((PROJECT_ROOT / "data" / "processed").glob("dq_report_*.json"))
-        if not reports:
-            raise AirflowFailException("No data quality report found - did validate_data run?")
-        report = json.loads(reports[-1].read_text())
+        ds_nodash = get_current_context()["ds_nodash"]
+        report_path = PROJECT_ROOT / "data" / "processed" / f"dq_report_{ds_nodash}.json"
+        if not report_path.exists():
+            raise AirflowFailException(f"No data quality report at {report_path} - did validate_data run?")
+        report = json.loads(report_path.read_text())
 
         rates = {}
         for dataset, stats in report.items():

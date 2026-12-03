@@ -64,6 +64,14 @@ Airflow orchestrates every step daily at 06:00, with retries, timeouts and a fai
 - **6 DAG integrity tests** load the Airflow DAG the way the scheduler does, then check it imports cleanly, the task order, and the retry policy (the quality gate must never retry).
 - **A data quality report** is produced on every run and enforced by the Airflow quality gate.
 
+### Chaos testing: proving the quality gate works
+
+The DAG has a `dirty_rate` parameter, which appears as a form field when you trigger a run, and controls how much data the generator corrupts on purpose. Scheduled runs use 2%. Triggering a run at **10%** pushes the transactions reject rate to about 9.5%, over the 5% threshold:
+
+![Quality gate stopping a run with 10% corrupt data](docs/quality_gate_failure.png)
+
+The gate fails in under a second, and upload, load and dbt are marked `upstream_failed`, so no bad data reaches S3 or Snowflake. Rerunning at the normal rate overwrites the day's files and the pipeline recovers with no manual clean-up, because every step is idempotent.
+
 ### Continuous integration
 
 Every push and pull request to `main` runs [GitHub Actions](.github/workflows/ci.yml) on a fresh machine, with two jobs in parallel:

@@ -75,3 +75,9 @@ def test_retry_policy(dag):
     assert dag.get_task("quality_gate").retries == 0
     for task_id in set(EXPECTED_ORDER) - {"quality_gate"}:
         assert dag.get_task(task_id).retries >= 1, f"{task_id} should retry"
+
+
+def test_chaos_dial_defaults_to_normal(dag):
+    # Scheduled runs must use the normal 2% dirty-data rate; only manual
+    # "chaos" runs turn it up.
+    assert dag.params["dirty_rate"] == 0.02

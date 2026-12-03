@@ -13,6 +13,7 @@ Two levels of rule:
               bad email). We never silently change data: every fix is counted.
 """
 
+import argparse
 import json
 import logging
 from datetime import date
@@ -24,7 +25,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RAW_DIR = PROJECT_ROOT / "data" / "raw"
 PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
 REJECTED_DIR = PROJECT_ROOT / "data" / "rejected"
-TODAY = date.today()
+TODAY = date.today()   # override: --run-date. Anything dated after this is "in the future".
 EMAIL_PATTERN = r"^[\w.+'-]+@[\w-]+\.[\w.]+$"
 
 logging.basicConfig(
@@ -37,9 +38,10 @@ logger = logging.getLogger("validate_data")
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-def latest_file(dataset: str) -> Path:
-    """Most recent raw file for a dataset (file names end in _YYYYMMDD.csv)."""
-    files = sorted((RAW_DIR / dataset).glob(f"{dataset}_*.csv"))
+def latest_file(dataset: str, stamp: str | None = None) -> Path:
+    """Raw file for a dataset: the given YYYYMMDD stamp, or the most recent one."""
+    pattern = f"{dataset}_{stamp}.csv" if stamp else f"{dataset}_*.csv"
+    files = sorted((RAW_DIR / dataset).glob(pattern))
     if not files:
         raise FileNotFoundError(f"No raw files for '{dataset}' in {RAW_DIR / dataset}")
     return files[-1]
@@ -123,6 +125,15 @@ def write_outputs(name: str, stamp: str, clean: pd.DataFrame, rejected: pd.DataF
 
 
 def main() -> None:
+    global TODAY
+    parser = argparse.ArgumentParser(description="Validate raw CreditFlow data.")
+    parser.add_argument("--run-date", type=date.fromisoformat, default=None,
+                        help="Validate this date's files (YYYY-MM-DD). Default: the latest files.")
+    args = parser.parse_args()
+    run_stamp = args.run_date.strftime("%Y%m%d") if args.run_date else None
+    if args.run_date:
+        TODAY = args.run_date
+
     report: dict = {}
     results: dict = {}
 
@@ -130,7 +141,7 @@ def main() -> None:
     # checks only accept keys that themselves passed validation.
     order = ["customers", "accounts", "transactions", "repayments"]
     for name in order:
-        path = latest_file(name)
+        path = latest_file(name, run_stamp)
         stamp = path.stem.split("_")[-1]
         df = pd.read_csv(path)
         report[name] = {"source_file": path.name, "rows_in": len(df)}

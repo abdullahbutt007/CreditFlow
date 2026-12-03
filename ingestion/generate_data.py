@@ -10,6 +10,7 @@ negative amounts, orphan keys, bad dates) so the validation layer and
 dbt tests have real problems to catch later.
 """
 
+import argparse
 import logging
 import random
 from datetime import date, datetime, timedelta
@@ -24,11 +25,11 @@ from faker import Faker
 SEED = 42                # fixed seed = same data every run (reproducible)
 N_CUSTOMERS = 1_000
 HISTORY_DAYS = 90        # how many days of transactions to generate
-DIRTY_RATE = 0.02        # ~2% of records get a data quality problem
+DIRTY_RATE = 0.02        # ~2% of records get a data quality problem (override: --dirty-rate)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RAW_DIR = PROJECT_ROOT / "data" / "raw"
-RUN_DATE = date.today()
+RUN_DATE = date.today()  # override: --run-date (used by Airflow for backfills)
 
 MERCHANT_CATEGORIES = {   # category: (min spend, max spend) in GBP
     "Groceries": (5, 120),
@@ -204,7 +205,8 @@ def generate_activity(accounts: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFram
 # ---------------------------------------------------------------------------
 # Deliberate data quality problems
 # ---------------------------------------------------------------------------
-def _sample_idx(df: pd.DataFrame, rate: float = DIRTY_RATE) -> pd.Index:
+def _sample_idx(df: pd.DataFrame, rate: float | None = None) -> pd.Index:
+    rate = DIRTY_RATE if rate is None else rate
     return df.sample(frac=rate, random_state=random.randint(0, 10_000)).index
 
 
@@ -240,8 +242,23 @@ def write_raw(datasets: dict[str, pd.DataFrame]) -> None:
         logger.info("Wrote %-12s %8d rows -> %s", name, len(df), path.relative_to(PROJECT_ROOT))
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Generate synthetic CreditFlow data.")
+    parser.add_argument("--run-date", type=date.fromisoformat, default=date.today(),
+                        help="Business date to generate data for (YYYY-MM-DD). Default: today.")
+    parser.add_argument("--dirty-rate", type=float, default=0.02,
+                        help="Share of records to corrupt on purpose (0-1). Default: 0.02.")
+    args = parser.parse_args()
+    if not 0 <= args.dirty_rate <= 1:
+        parser.error("--dirty-rate must be between 0 and 1")
+    return args
+
+
 def main() -> None:
-    logger.info("Generating CreditFlow data for run date %s", RUN_DATE)
+    global RUN_DATE, DIRTY_RATE
+    args = parse_args()
+    RUN_DATE, DIRTY_RATE = args.run_date, args.dirty_rate
+    logger.info("Generating CreditFlow data for run date %s (dirty rate %.0f%%)", RUN_DATE, DIRTY_RATE * 100)
     customers = generate_customers(N_CUSTOMERS)
     accounts = generate_accounts(customers)
     transactions, repayments = generate_activity(accounts)
