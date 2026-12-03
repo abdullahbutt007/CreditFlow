@@ -1,0 +1,5 @@
+# Dependencies for the public dashboard only (Streamlit Community Cloud installs these)
+streamlit==1.68.0
+pandas==3.1.1
+pyarrow==26.0.1
+plotly==7.2.0

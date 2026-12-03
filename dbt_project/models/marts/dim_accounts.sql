@@ -6,5 +6,6 @@ select
     credit_limit,
     apr_percent,
     opened_date,
-    account_status
+    account_status,
+    opening_balance
 from {{ ref('stg_accounts') }}

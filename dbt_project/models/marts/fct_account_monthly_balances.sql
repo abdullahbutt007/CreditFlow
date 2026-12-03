@@ -1,5 +1,5 @@
 -- Monthly balance per account: the core credit-risk view.
--- balance       = everything spent so far minus everything repaid so far
+-- balance       = balance brought forward + everything spent since - everything repaid since
 -- utilisation % = balance / credit limit (lenders watch anything above ~80-90%)
 with monthly as (
     select * from {{ ref('int_account_monthly_activity') }}
@@ -11,12 +11,13 @@ running as (
         m.activity_month,
         m.spend_amount,
         m.repayment_amount,
-        sum(m.spend_amount - m.repayment_amount) over (
+        a.opening_balance + sum(m.spend_amount - m.repayment_amount) over (
             partition by m.account_id
             order by m.activity_month
             rows between unbounded preceding and current row
         ) as closing_balance
     from monthly m
+    join {{ ref('stg_accounts') }} a using (account_id)
 )
 
 select

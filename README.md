@@ -6,6 +6,12 @@ An end-to-end ELT pipeline for a simulated consumer credit company. Each day it 
 
 All data is synthetic. No real customer information is used.
 
+## Portfolio dashboard
+
+The pipeline's output is a public **portfolio statement**: a Streamlit dashboard that reads like a credit card statement for the whole loan book. It shows the balance brought forward, purchases, repayments and balance outstanding, then spend by day and category, how close cards are to their limits, and when the data arrived.
+
+The dashboard never connects to the warehouse. `scripts/export_marts.py` exports a snapshot of the dbt marts, with names, emails, postcodes and dates of birth removed, to `dashboard/data/`. The public page stays fast, safe to share, and independent of the warehouse.
+
 ## Architecture
 
 ```mermaid
@@ -35,7 +41,7 @@ Airflow orchestrates every step daily at 06:00, with retries, timeouts and a fai
 
 ## Engineering decisions
 
-**Daily deltas with late-arriving data.** Like a real card feed, each day's file contains only the transactions that *arrived* that day. About 4% of them happened 1 to 3 days earlier. Every card is simulated day by day with its own seeded random generator, so a given date always produces exactly the same data, and transaction IDs are stable.
+**Daily deltas with late-arriving data.** Like a real card feed, each day's file contains only the transactions that *arrived* that day. The cards existed before the feed started, so each account carries a balance brought forward, and repayments of earlier statements flow in from the first week. About 4% of them happened 1 to 3 days earlier. Every card is simulated day by day with its own seeded random generator, so a given date always produces exactly the same data, and transaction IDs are stable.
 
 **Incremental models.** `fct_transactions` processes only recently arrived transactions instead of rebuilding history. A 3-day lookback re-processes recent days so late arrivals are caught, and `delete+insert` on `transaction_id` means re-processed rows replace themselves. `dbt build --full-refresh` rebuilds from scratch.
 
@@ -65,7 +71,7 @@ Airflow orchestrates every step daily at 06:00, with retries, timeouts and a fai
 
 ## Testing and data quality
 
-- **22 pytest unit tests** cover the validation rules (no record is ever silently lost, duplicates are removed rather than rejected), the generator (determinism, stable IDs, late arrivals never more than 3 days late) and the loader's partition-overwrite SQL.
+- **23 pytest unit tests** cover the validation rules (no record is ever silently lost, duplicates are removed rather than rejected), the generator (determinism, stable IDs, late arrivals never more than 3 days late, balances brought forward) and the loader's partition-overwrite SQL.
 - **26 dbt data tests**: primary keys, foreign keys, accepted values and custom checks such as one balance row per account per month, and no transaction arriving before it happened.
 - **6 DAG integrity tests** load the Airflow DAG the way the scheduler does, then check it imports cleanly, the task order, and the retry policy (the quality gate must never retry).
 - **A data quality report** is produced on every run and enforced by the Airflow quality gate.
@@ -89,7 +95,7 @@ A broken model, failing test or bad DAG blocks the change before it reaches the 
 
 ## Tech stack
 
-Python · pandas · SQL · dbt · Apache Airflow 3 · Snowflake · AWS S3 & IAM · DuckDB · pytest · Git · GitHub Actions
+Python · pandas · SQL · dbt · Apache Airflow 3 · Snowflake · AWS S3 & IAM · DuckDB · Streamlit · Plotly · pytest · Git · GitHub Actions
 
 ## Project structure
 
@@ -100,6 +106,8 @@ Python · pandas · SQL · dbt · Apache Airflow 3 · Snowflake · AWS S3 & IAM 
 | `airflow/dags/` | `creditflow_pipeline.py`, the daily DAG |
 | `tests/` | pytest unit tests + Airflow DAG integrity tests |
 | `.github/workflows/` | `ci.yml`, the GitHub Actions CI pipeline |
+| `dashboard/` | `app.py`, the public Streamlit portfolio dashboard, plus its exported data snapshot |
+| `scripts/` | `export_marts.py`: exports a de-identified mart snapshot for the dashboard |
 | `docs/` | `snowflake_setup.sql` (reproducible warehouse setup) and screenshots |
 
 ## Running it locally
@@ -116,6 +124,10 @@ pytest -v
 cd dbt_project
 dbt build --profiles-dir .                       # local DuckDB
 dbt build --profiles-dir . --target snowflake    # Snowflake
+cd ..
+
+python scripts/export_marts.py                   # snapshot the marts for the dashboard
+streamlit run dashboard/app.py                   # open the dashboard locally
 ```
 
 For Airflow, create a separate environment (`.venv-airflow`), install `apache-airflow` with its official constraints file, set `AIRFLOW_HOME=./airflow` and run `airflow standalone`.
@@ -135,4 +147,4 @@ For Airflow, create a separate environment (`.venv-airflow`), install `apache-ai
 - [x] Stage 5: Airflow orchestration
 - [x] Stage 6: Daily deltas, late-arriving data, incremental models, partition overwrite, backfills
 - [x] Stage 7: CI (GitHub Actions)
-- [ ] Stage 8: Reporting layer
+- [x] Stage 8: Public portfolio dashboard (Streamlit)

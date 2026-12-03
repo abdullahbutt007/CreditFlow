@@ -7,7 +7,11 @@ Writes one file per dataset for the run date to data/raw/<dataset>/<dataset>_<YY
   transactions           -> daily DELTA: only the transactions that ARRIVED that day
   repayments             -> daily DELTA: only the repayments received that day
 
-How it works: every active card is simulated day by day from SIMULATION_START.
+How it works: every active card is simulated day by day from WARMUP_START.
+The feed itself starts at SIMULATION_START: by then cards already carry
+balances, so each account's balance brought forward on that day is part of
+the accounts snapshot (opening_balance), and October statements produce
+repayments early in the feed - just like a real lender's book.
 Each (account, day) has its own seeded random generator, so:
   - the same date always produces exactly the same data (re-runs are idempotent),
   - IDs are stable across runs (TXN<yyyymmdd><account><n>),
@@ -34,7 +38,8 @@ from faker import Faker
 # ---------------------------------------------------------------------------
 SEED = 42
 N_CUSTOMERS = 1_000
-SIMULATION_START = date(2026, 11, 1)   # first day of card activity (backfill from here)
+SIMULATION_START = date(2026, 11, 1)   # first day of the data feed (backfill from here)
+WARMUP_START = date(2026, 10, 1)       # simulated silently so cards start with real balances
 DIRTY_RATE = 0.02                      # override: --dirty-rate
 LATE_ARRIVAL = {0: 96, 1: 3, 2: 0.7, 3: 0.3}   # days late: % of transactions
 
@@ -130,11 +135,12 @@ def _repayment_amount(habit: str, statement: float, rng: random.Random) -> float
     return min(statement, max(25.0, statement * 0.03))
 
 
-def simulate_account(acc, merchants: dict, until: date) -> tuple[list[dict], list[dict]]:
+def simulate_account(acc, merchants: dict, until: date) -> tuple[list[dict], list[dict], float]:
     """
-    Simulate one card from SIMULATION_START to `until` (inclusive).
-    Returns ALL its transactions and repayments in that period, each tagged with
-    the date it arrives in our feed (`arrival_date`).
+    Simulate one card from WARMUP_START to `until` (inclusive).
+    Returns its feed transactions and repayments (dated on/after SIMULATION_START,
+    each tagged with the date it arrives in our feed, `arrival_date`), plus the
+    balance brought forward at the start of the feed.
     """
     profile = random.Random(f"{SEED}-{acc.account_id}")          # per-card behaviour
     habit = profile.choices(list(REPAYMENT_HABITS), weights=list(REPAYMENT_HABITS.values()))[0]
@@ -144,12 +150,15 @@ def simulate_account(acc, merchants: dict, until: date) -> tuple[list[dict], lis
 
     balance, scheduled = 0.0, {}                                  # scheduled: pay_date -> amount
     txns, reps = [], []
-    day = SIMULATION_START
+    opening_balance = 0.0
+    day = WARMUP_START
     while day <= until:
+        if day == SIMULATION_START:
+            opening_balance = round(balance, 2)                   # balance brought forward
         rng = random.Random(f"{SEED}-{acc.account_id}-{day.isoformat()}")
 
         # 1. Statement on the 1st of the month -> schedule a repayment 5-20 days later
-        if day.day == 1 and day != SIMULATION_START and balance > 0 and rng.random() > 0.05:  # 5% miss
+        if day.day == 1 and day != WARMUP_START and balance > 0 and rng.random() > 0.05:  # 5% miss
             amount = round(_repayment_amount(habit, balance, rng), 2)
             if amount > 0:
                 scheduled[day + timedelta(days=rng.randint(5, 20))] = amount
@@ -159,6 +168,7 @@ def simulate_account(acc, merchants: dict, until: date) -> tuple[list[dict], lis
             paid = round(min(scheduled.pop(day), balance), 2)
             if paid > 0:
                 balance -= paid
+            if paid > 0 and day >= SIMULATION_START:              # before the feed: in opening_balance
                 reps.append({
                     "repayment_id": f"REP{day:%Y%m%d}{acc_no:07d}",
                     "account_id": acc.account_id,
@@ -182,6 +192,8 @@ def simulate_account(acc, merchants: dict, until: date) -> tuple[list[dict], lis
                 status = "Approved"
                 balance += amount
             lag = rng.choices(list(LATE_ARRIVAL), weights=list(LATE_ARRIVAL.values()))[0]
+            if day < SIMULATION_START:
+                continue                                          # before the feed: in opening_balance
             txns.append({
                 "transaction_id": f"TXN{day:%Y%m%d}{acc_no:07d}{k:02d}",
                 "account_id": acc.account_id,
@@ -194,14 +206,17 @@ def simulate_account(acc, merchants: dict, until: date) -> tuple[list[dict], lis
                 "arrival_date": day + timedelta(days=lag),
             })
         day += timedelta(days=1)
-    return txns, reps
+    return txns, reps, opening_balance
 
 
 def generate_daily_activity(accounts: pd.DataFrame, merchants: dict, run_date: date):
-    """Transactions and repayments that ARRIVE on run_date (including late arrivals)."""
-    txns, reps = [], []
+    """
+    Transactions and repayments that ARRIVE on run_date (including late arrivals),
+    plus each active account's balance brought forward at the start of the feed.
+    """
+    txns, reps, opening = [], [], {}
     for acc in accounts[accounts["status"] == "Active"].itertuples():
-        t, r = simulate_account(acc, merchants, until=run_date)
+        t, r, opening[acc.account_id] = simulate_account(acc, merchants, until=run_date)
         txns += [x for x in t if x["arrival_date"] == run_date]
         reps += [x for x in r if x["arrival_date"] == run_date]
     columns_t = ["transaction_id", "account_id", "transaction_ts", "merchant_name",
@@ -209,7 +224,7 @@ def generate_daily_activity(accounts: pd.DataFrame, merchants: dict, run_date: d
     columns_r = ["repayment_id", "account_id", "payment_date", "amount", "payment_method", "arrival_date"]
     transactions = pd.DataFrame(txns, columns=columns_t).sort_values("transaction_ts").reset_index(drop=True)
     repayments = pd.DataFrame(reps, columns=columns_r).sort_values("repayment_id").reset_index(drop=True)
-    return transactions, repayments
+    return transactions, repayments, opening
 
 
 # ---------------------------------------------------------------------------
@@ -271,7 +286,8 @@ def build_day(run_date: date, dirty_rate: float) -> dict[str, pd.DataFrame]:
     customers = generate_customers(N_CUSTOMERS, ref_rng, fake)
     accounts = generate_accounts(customers, ref_rng, fake)
     merchants = build_merchants(fake)
-    transactions, repayments = generate_daily_activity(accounts, merchants, run_date)
+    transactions, repayments, opening = generate_daily_activity(accounts, merchants, run_date)
+    accounts["opening_balance"] = accounts["account_id"].map(opening).fillna(0.0).round(2)
     datasets = {"customers": customers, "accounts": accounts,
                 "transactions": transactions, "repayments": repayments}
     return inject_dirty_data(datasets, dirty_rate, random.Random(f"{SEED}-dirty-{run_date}"), run_date)

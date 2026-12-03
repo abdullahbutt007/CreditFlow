@@ -54,3 +54,13 @@ def test_dirty_rate_zero_means_clean_data(day_10):
     txns = day_10["transactions"]
     assert (txns["amount"] > 0).all()
     assert not txns.duplicated().any()
+
+
+def test_book_starts_with_balances_and_repayments_flow_in_november():
+    # Cards exist before the feed starts, so they carry a balance brought forward,
+    # and October statements are paid inside the feed (early-mid November).
+    day = build_day(date(2026, 11, 10), dirty_rate=0.0)
+    assert day["accounts"]["opening_balance"].sum() > 0
+    assert not day["repayments"].empty
+    # ...and nothing from before the feed leaks into it
+    assert (pd.to_datetime(day["transactions"]["transaction_ts"]).dt.date >= SIMULATION_START).all()

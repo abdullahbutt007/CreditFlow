@@ -1,0 +1,14 @@
+[theme]
+base = "light"
+primaryColor = "#008f82"
+backgroundColor = "#f6f7f4"
+secondaryBackgroundColor = "#eceee8"
+textColor = "#1a2330"
+font = "Hanken Grotesk:https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&display=swap"
+borderColor = "#d5d8d0"
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
