@@ -1,5 +1,7 @@
 # CreditFlow
 
+[![CI](https://github.com/abdullahbutt007/CreditFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/abdullahbutt007/CreditFlow/actions/workflows/ci.yml)
+
 An end-to-end ELT pipeline for a simulated consumer credit company. It generates daily customer, account, transaction and repayment data, validates it, lands it in an S3 data lake, loads it into Snowflake and models it with dbt into analytics-ready tables. Apache Airflow runs the whole thing every morning.
 
 All data is synthetic. No real customer information is used.
@@ -59,11 +61,21 @@ Airflow orchestrates every step daily at 06:00, with retries, timeouts and a fai
 
 - **14 pytest unit tests** cover the validation rules, for example that no record is ever silently lost and that duplicates are removed rather than rejected.
 - **25 dbt data tests**: primary keys, foreign keys, accepted values and custom checks such as one balance row per account per month.
+- **6 DAG integrity tests** load the Airflow DAG the way the scheduler does, then check it imports cleanly, the task order, and the retry policy (the quality gate must never retry).
 - **A data quality report** is produced on every run and enforced by the Airflow quality gate.
+
+### Continuous integration
+
+Every push and pull request to `main` runs [GitHub Actions](.github/workflows/ci.yml) on a fresh machine, with two jobs in parallel:
+
+1. **Unit tests + pipeline**: installs the pinned dependencies, runs pytest, then runs the real pipeline end to end (generate → validate → `dbt build` on DuckDB). It needs no cloud credentials, and the data quality report is saved as a build artifact.
+2. **Airflow DAG integrity**: installs Airflow with its official constraints file and runs the DAG integrity tests.
+
+A broken model, failing test or bad DAG blocks the change before it reaches the daily production run.
 
 ## Tech stack
 
-Python · pandas · SQL · dbt · Apache Airflow 3 · Snowflake · AWS S3 & IAM · DuckDB · pytest · Git
+Python · pandas · SQL · dbt · Apache Airflow 3 · Snowflake · AWS S3 & IAM · DuckDB · pytest · Git · GitHub Actions
 
 ## Project structure
 
@@ -72,7 +84,8 @@ Python · pandas · SQL · dbt · Apache Airflow 3 · Snowflake · AWS S3 & IAM 
 | `ingestion/` | `generate_data.py`, `validate_data.py`, `upload_to_s3.py`, `load_to_snowflake.py` |
 | `dbt_project/` | Models, tests, the `latest_snapshot` macro and profiles (no secrets) |
 | `airflow/dags/` | `creditflow_pipeline.py`, the daily DAG |
-| `tests/` | pytest unit tests |
+| `tests/` | pytest unit tests + Airflow DAG integrity tests |
+| `.github/workflows/` | `ci.yml`, the GitHub Actions CI pipeline |
 | `docs/` | `snowflake_setup.sql` (reproducible warehouse setup) and screenshots |
 
 ## Running it locally
@@ -96,7 +109,7 @@ For Airflow, create a separate environment (`.venv-airflow`), install `apache-ai
 ## Known limitations and next steps
 
 - **S3 → Snowflake access** currently uses scoped IAM-user credentials on the stage. A storage integration (IAM role plus external ID) is set up and documented in `docs/snowflake_setup.sql`, but the AWS free-plan account blocks cross-account role assumption. The plan is to switch to the integration once the account is upgraded.
-- **CI/CD:** GitHub Actions to run pytest and `dbt build` on every pull request.
+- **CD to Snowflake:** run `dbt build --target snowflake` from GitHub Actions on merge, using a key pair stored as a repository secret.
 - **Incremental models:** make `fct_transactions` process only new rows instead of rebuilding.
 - **Backfills:** pass Airflow's logical date into the generator so past dates can be rebuilt.
 
@@ -108,5 +121,5 @@ For Airflow, create a separate environment (`.venv-airflow`), install `apache-ai
 - [x] Stage 4: dbt models and tests
 - [x] Stage 5: Airflow orchestration
 - [ ] Stage 6: Advanced engineering (incremental models, backfills)
-- [ ] Stage 7: CI/CD
+- [x] Stage 7: CI (GitHub Actions)
 - [ ] Stage 8: Reporting layer
