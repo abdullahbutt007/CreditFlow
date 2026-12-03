@@ -10,10 +10,11 @@ sources:
     schema: "{{ 'RAW' if target.type == 'snowflake' else 'main' }}"
     config:
       meta:
-        # Every daily run writes a new full snapshot file (<name>_YYYYMMDD.parquet).
-        # filename=true exposes which file each row came from, so staging models
-        # can keep only the latest snapshot instead of stacking every day's copy.
-        external_location: "read_parquet('../data/processed/{name}/*.parquet', filename = true)"
+        # One file per day (<name>_YYYYMMDD.parquet). filename=true exposes which
+        # file each row came from: customers/accounts are daily SNAPSHOTS (staging
+        # keeps the latest file); transactions/repayments are daily DELTAS (staging
+        # unions every day and de-duplicates on the ID).
+        external_location: "read_parquet('../data/processed/{name}/*.parquet', filename = true, union_by_name = true)"
     tables:
       - name: customers
       - name: accounts

@@ -13,9 +13,10 @@ Design notes (worth knowing for interview):
     because bad data won't fix itself on retry - it fails fast and alerts.
   - max_active_runs=1: two runs can't write the same files or lock the
     DuckDB warehouse at the same time.
-  - Every step is idempotent (same-day files are overwritten, S3 uploads are
-    skipped if unchanged, dbt rebuilds from the latest snapshot), so a failed
-    run can simply be re-run.
+  - Every step is idempotent and keyed on the run's logical date ({{ ds }}):
+    the generator rebuilds exactly the same day, S3 skips unchanged files,
+    Snowflake replaces that day's partition, and dbt's incremental merge
+    replaces rows by ID. So any run - or a whole backfill - can be safely re-run.
 """
 
 import json
@@ -64,7 +65,7 @@ default_args = {
     dag_id="creditflow_daily",
     description="Generate, validate, land and model consumer credit data",
     schedule="0 6 * * *",           # every day at 06:00
-    start_date=datetime(2026, 12, 1),
+    start_date=datetime(2026, 11, 1),   # = the generator's SIMULATION_START: backfill from here
     catchup=False,                  # don't back-fill every missed day on first start
     max_active_runs=1,
     default_args=default_args,
@@ -125,7 +126,7 @@ def creditflow_daily():
 
     load_snowflake = BashOperator(
         task_id="load_to_snowflake",
-        bash_command=f"cd '{PROJECT_ROOT}' && '{PYTHON}' ingestion/load_to_snowflake.py",
+        bash_command=f"cd '{PROJECT_ROOT}' && '{PYTHON}' ingestion/load_to_snowflake.py --run-date {{{{ ds }}}}",
     )
 
     dbt_build = BashOperator(

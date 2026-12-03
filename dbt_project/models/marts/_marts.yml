@@ -14,7 +14,9 @@ models:
         data_tests: [unique, not_null]
 
   - name: fct_transactions
-    description: One row per card transaction.
+    description: >
+      One row per card transaction. Incremental: each run processes only recently
+      arrived transactions (3-day lookback for late arrivals).
     columns:
       - name: transaction_id
         data_tests: [unique, not_null]

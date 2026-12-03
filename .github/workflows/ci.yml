@@ -1,8 +1,9 @@
 # CreditFlow CI
 #
 # Runs on every push and pull request to main. Two jobs in parallel:
-#   1. pipeline      - unit tests, then the real pipeline end to end on a fresh machine
-#                      (generate -> validate -> dbt build on DuckDB). No secrets needed.
+#   1. pipeline      - unit tests, then the real pipeline on a fresh machine: 3 days of
+#                      history -> full dbt build, then a 4th day -> incremental dbt build
+#                      (DuckDB). No secrets needed.
 #   2. dag-integrity - loads the Airflow DAG exactly as the scheduler would.
 #
 # Nothing here touches AWS or Snowflake: CI proves the code is correct;
@@ -43,13 +44,23 @@ jobs:
       - name: Unit tests
         run: pytest -v
 
-      - name: Generate synthetic data
-        run: python ingestion/generate_data.py
+      - name: Generate + validate 3 days of history
+        run: |
+          for d in 2026-11-01 2026-11-02 2026-11-03; do
+            python ingestion/generate_data.py --run-date "$d"
+            python ingestion/validate_data.py --run-date "$d"
+          done
 
-      - name: Validate data
-        run: python ingestion/validate_data.py
+      - name: dbt build - first run (full build) on DuckDB
+        working-directory: dbt_project
+        run: dbt build --profiles-dir . --target dev
 
-      - name: dbt build (models + data tests) on DuckDB
+      - name: Next day arrives
+        run: |
+          python ingestion/generate_data.py --run-date 2026-11-04
+          python ingestion/validate_data.py --run-date 2026-11-04
+
+      - name: dbt build - second run (incremental path) on DuckDB
         working-directory: dbt_project
         run: dbt build --profiles-dir . --target dev
 

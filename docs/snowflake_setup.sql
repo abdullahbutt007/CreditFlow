@@ -67,11 +67,19 @@ CREATE TABLE IF NOT EXISTS ACCOUNTS (
 CREATE TABLE IF NOT EXISTS TRANSACTIONS (
   transaction_id STRING, account_id STRING, transaction_ts TIMESTAMP_NTZ,
   merchant_name STRING, merchant_category STRING, amount NUMBER(12,2),
-  currency STRING, status STRING,
+  currency STRING, status STRING, arrival_date DATE,
   filename STRING, loaded_at TIMESTAMP_LTZ DEFAULT CURRENT_TIMESTAMP());
 CREATE TABLE IF NOT EXISTS REPAYMENTS (
   repayment_id STRING, account_id STRING, payment_date TIMESTAMP_NTZ,
-  amount NUMBER(12,2), payment_method STRING,
+  amount NUMBER(12,2), payment_method STRING, arrival_date DATE,
   filename STRING, loaded_at TIMESTAMP_LTZ DEFAULT CURRENT_TIMESTAMP());
 
--- Daily loading is done by ingestion/load_to_snowflake.py (COPY INTO, run by Airflow).
+-- Daily loading is done by ingestion/load_to_snowflake.py, run by Airflow:
+-- per day it DELETEs that day's rows and re-COPYs the day's file (partition overwrite).
+
+-- Stage 6 migration (switching transactions/repayments to daily deltas), run once:
+--   USE ROLE CREDITFLOW_TRANSFORMER; USE SCHEMA CREDITFLOW.RAW;
+--   TRUNCATE TABLE CUSTOMERS; TRUNCATE TABLE ACCOUNTS;
+--   TRUNCATE TABLE TRANSACTIONS; TRUNCATE TABLE REPAYMENTS;
+--   ALTER TABLE TRANSACTIONS ADD COLUMN arrival_date DATE;
+--   ALTER TABLE REPAYMENTS ADD COLUMN arrival_date DATE;

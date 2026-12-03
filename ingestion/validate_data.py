@@ -83,6 +83,14 @@ def validate_accounts(df: pd.DataFrame, valid_customers: set, report: dict):
     })
 
 
+def _arrival_as_date(df: pd.DataFrame) -> pd.DataFrame:
+    """arrival_date = the day a record reached our feed. Store it as a real date
+    (not text) so Snowflake and dbt can filter on it for incremental loads."""
+    if "arrival_date" in df.columns:
+        df = df.assign(arrival_date=pd.to_datetime(df["arrival_date"], errors="coerce").dt.date)
+    return df
+
+
 def validate_transactions(df: pd.DataFrame, valid_accounts: set, report: dict):
     # FIX: exact duplicate rows are the same event loaded twice -> keep one copy.
     before = len(df)
@@ -99,18 +107,19 @@ def validate_transactions(df: pd.DataFrame, valid_accounts: set, report: dict):
     # FIX: missing category -> 'Unknown' so reporting groups don't drop rows.
     report["transactions"]["category_filled_unknown"] = int(clean["merchant_category"].isna().sum())
     clean = clean.assign(merchant_category=clean["merchant_category"].fillna("Unknown"))
-    return clean, rejected
+    return _arrival_as_date(clean), rejected
 
 
 def validate_repayments(df: pd.DataFrame, valid_accounts: set, report: dict):
     df["payment_date"] = pd.to_datetime(df["payment_date"], errors="coerce")
-    return split(df, {
+    clean, rejected = split(df, {
         "missing_repayment_id": df["repayment_id"].isna(),
         "orphan_account_id": ~df["account_id"].isin(valid_accounts),
         "invalid_payment_date": df["payment_date"].isna(),
         "future_payment_date": df["payment_date"].dt.date > TODAY,
         "non_positive_amount": df["amount"] <= 0,
     })
+    return _arrival_as_date(clean), rejected
 
 
 # ---------------------------------------------------------------------------
