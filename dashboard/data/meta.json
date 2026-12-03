@@ -1,0 +1,12 @@
+{
+  "exported_at": "2026-12-03 13:59 UTC",
+  "source": "snowflake",
+  "first_date": "2026-11-01",
+  "last_date": "2026-12-03",
+  "rows": {
+    "transactions": 5036,
+    "monthly_balances": 1326,
+    "accounts": 1184,
+    "customers": 1000
+  }
+}
